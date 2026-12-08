@@ -12,7 +12,7 @@ public:
 };
 bool login(size_t *player) {
 	string firstword;
-	cout << "To play a game type:\n'connect 192.168.0.1' or 'host'\n";
+	cout << "To play a game type:\\n'connect 192.168.0.1' or 'host'\\n";
 	cin >> firstword;
 	if (firstword == "host") {
 		sf::TcpListener listener;
@@ -46,30 +46,31 @@ bool login(size_t *player) {
 		}
 		cout << "Successfully became client\n";
 	}
+	return true;
 }
 int main()
 {
-	bool strategyphase = true, turnphase = false, moved = false;
+	bool strategyphase = true, turnphase = false;
 	size_t player, whosturn = 1;
 	sf::TcpSocket socket, client;
 	sf::TcpListener listener;
 	//if (!login(&player)) return 0;
 	string firstword;
-	cout << "To play a game type:\n'connect 192.168.0.1' or 'host'\n";
+	cout << "To play a game type:\\n'connect 192.168.0.1' or 'host'\\n";
 	cin >> firstword;
 	if (firstword == "host") {
 		// bind the listener to a port
 		if (listener.listen(53000) != sf::Socket::Done)
 		{
 			cout << "Connection error.\n";
-			return false;
+			return 1;
 		}
 
 		// accept a new connection
 		if (listener.accept(client) != sf::Socket::Done)
 		{
 			cout << "Connection error.\n";
-			return false;
+			return 1;
 		}
 		cout << "Successfully became host\n";
 		player = 1;
@@ -78,18 +79,17 @@ int main()
 		player = 2;
 		string ip;
 		cin >> ip;
-		sf::Socket::Status status = socket.connect(ip, 53000);
-		if (status != sf::Socket::Done)
+		if (socket.connect(ip, 53000) != sf::Socket::Done)
 		{
 			cout << "Connection error.\n";
-			return false;
+			return 1;
 		}
 		cout << "Successfully became client\n";
 	}
+	// single socket reference used for all send/receive, host or client
+	sf::TcpSocket &netsock = (player == 1) ? client : socket;
 	sf::RenderWindow window(sf::VideoMode(400, 806), "Battleship");
 	window.clear(sf::Color::Black);
-	size_t mousey = sf::Mouse::getPosition(window).y / 40;
-	size_t mousex = sf::Mouse::getPosition(window).x / 40;
 	sf::RectangleShape line(sf::Vector2f(400.f, 2.f));
 	line.setPosition(0, 402);
 	line.setFillColor(sf::Color::Red);
@@ -112,28 +112,78 @@ int main()
 		}
 	}
 	size_t placed = 1;
-	size_t size;
+	size_t size = 5;
+	const size_t totalShipCells = 17; // 5 + 4 + 3 + 3 + 2
+	bool shipsSent = false, gameOver = false;
+	size_t receivedShipCells = 0, myHits = 0, hitsOnMe = 0;
 	while (window.isOpen())
 	{
-		mousey = sf::Mouse::getPosition(window).y / 40;
-		mousex = sf::Mouse::getPosition(window).x / 40;
+		// raw pixel position; grid indices derived without any % 10 wrap
+		sf::Vector2i mpos = sf::Mouse::getPosition(window);
+		int col = mpos.x / 40;
+		int homeRow = (mpos.y >= 406) ? (mpos.y - 406) / 40 : -1;
+		int awayRow = (mpos.y >= 0 && mpos.y < 400) ? mpos.y / 40 : -1;
+
+		// single event poll; left clicks are captured here, not swallowed by a second poll
 		sf::Event event;
+		bool leftClicked = false;
 		while (window.pollEvent(event))
 		{
 			if (event.type == sf::Event::Closed)
 				window.close();
+			if (event.type == sf::Event::MouseButtonPressed && event.mouseButton.button == sf::Mouse::Left)
+				leftClicked = true;
 		}
-		for (size_t i = 0; i < 10; i++) {
-			for (size_t j = 0; j < 10; j++) {
-				if (homerects[i][j].ship == false) {
-					window.draw(homerects[i][j].rect);
+
+		// receive opponent packets: type 1 = ship placement, type 2 = attack
+		sf::Packet packet;
+		while (netsock.receive(packet))
+		{
+			sf::Uint8 type;
+			if (packet >> type)
+			{
+				if (type == 1)
+				{
+					int x, y;
+					while (packet >> x >> y)
+					{
+						if (x >= 0 && x < 10 && y >= 0 && y < 10)
+							awayrects[x][y].ship = true;
+						receivedShipCells++;
+					}
 				}
-				window.draw(awayrects[i][j].rect);
+				else if (type == 2)
+				{
+					int x, y;
+					while (packet >> x >> y)
+					{
+						if (x >= 0 && x < 10 && y >= 0 && y < 10 && !awayrects[x][y].found)
+						{
+							awayrects[x][y].found = true;
+							if (awayrects[x][y].ship)
+							{
+								awayrects[x][y].rect.setFillColor(sf::Color::Red);
+								hitsOnMe++;
+							}
+							else
+								awayrects[x][y].rect.setFillColor(sf::Color::Yellow);
+							// opponent just moved; it is now my turn
+							whosturn = player;
+						}
+					}
+				}
 			}
+			packet.clear();
 		}
-		window.draw(line);
-		if (strategyphase) {
-			char orientation = 'v';
+		if (receivedShipCells >= totalShipCells && !turnphase)
+		{
+			strategyphase = false;
+			turnphase = true;
+			cout << "Strategy Phase Ended\nTurn Phase Begins.\n";
+		}
+
+		if (strategyphase)
+		{
 			switch (placed) {
 			case 1:
 				size = 5;
@@ -151,124 +201,126 @@ int main()
 				size = 2;
 				break;
 			}
-			if (sf::Mouse::isButtonPressed(sf::Mouse::Right) && orientation == 'v') orientation = 'h';
-			else if (sf::Mouse::isButtonPressed(sf::Mouse::Right) && orientation == 'h') orientation = 'v';
+			char orientation = 'v';
+			if (sf::Mouse::isButtonPressed(sf::Mouse::Right)) orientation = 'h';
+
+			// validate placement: inside the grid, no wrap, no overlap
+			bool valid = false;
+			if (placed <= 5 && col >= 0 && col < 10 && homeRow >= 0 && homeRow < 10)
+			{
+				int endRow = (orientation == 'v') ? homeRow + (int)size - 1 : homeRow;
+				int endCol = (orientation == 'h') ? col + (int)size - 1 : col;
+				if (endRow < 10 && endCol < 10)
+				{
+					valid = true;
+					for (size_t s = 0; s < size && valid; s++)
+					{
+						int r = (orientation == 'v') ? homeRow + (int)s : homeRow;
+						int c = (orientation == 'h') ? col + (int)s : col;
+						if (homerects[c][r].ship) valid = false;
+					}
+				}
+			}
+
+			// reset non-ship cells, then draw the ghost preview (blue = valid, red = out of bounds/overlap)
 			for (size_t i = 0; i < 10; i++) {
 				for (size_t j = 0; j < 10; j++) {
-					if (homerects[i][j].ship == false)homerects[i][j].rect.setFillColor(sf::Color::White);
+					if (!homerects[i][j].ship)
+						homerects[i][j].rect.setFillColor(sf::Color::White);
 				}
 			}
-			for (size_t s = 0; s < size; s++) {
-				if (orientation == 'v') homerects[mousex % 10][(mousey + s - 406) % 10].rect.setFillColor(sf::Color::Blue);
-				else homerects[(mousex + s)% 10][(mousey - 406) % 10 ].rect.setFillColor(sf::Color::Blue);
-			}
-			while (window.pollEvent(event)) {
-				if (event.type == sf::Event::MouseButtonPressed)
+			if (placed <= 5 && col >= 0 && col < 10 && homeRow >= 0 && homeRow < 10)
+			{
+				sf::Color preview = valid ? sf::Color::Blue : sf::Color::Red;
+				for (size_t s = 0; s < size; s++)
 				{
-					if (event.mouseButton.button == sf::Mouse::Left)
-					{
-						for (size_t s = 0; s < size; s++) {
-							if (orientation == 'v') {
-								homerects[mousex % 10][(mousey + s - 406) % 10].rect.setFillColor(sf::Color::Blue);
-								homerects[mousex % 10][(mousey + s - 406) % 10].ship = true;
-							}
-							else {
-								homerects[(mousex + s) % 10][(mousey - 406) % 10].rect.setFillColor(sf::Color::Blue);
-								homerects[(mousex + s) % 10][(mousey - 406) % 10].ship = true;
-							}
-						}
-						placed++;
-					}
+					int r = (orientation == 'v') ? homeRow + (int)s : homeRow;
+					int c = (orientation == 'h') ? col + (int)s : col;
+					if (r < 10 && c < 10)
+						homerects[c][r].rect.setFillColor(preview);
 				}
 			}
-			if (placed == 6) {
-				for (size_t i = 0; i < 10; i++) {
-					for (size_t j = 0; j < 10; j++) {
-						if (homerects[i][j].ship == true) {
-							sf::Packet packet;
-							packet.append(&homerects[i][j], sizeof(cell));
-							if (player == 2) {
-								if (socket.send(packet) != sf::Socket::Done)
-								{
-									cout << "Sent packet.";
-								}
-							}
-							else if (player == 1) {
-								if (client.send(packet) != sf::Socket::Done)
-								{
-									cout << "Sent packet.";
-								}
-							}
-						}
-					}
+
+			if (leftClicked && valid)
+			{
+				for (size_t s = 0; s < size; s++)
+				{
+					int r = (orientation == 'v') ? homeRow + (int)s : homeRow;
+					int c = (orientation == 'h') ? col + (int)s : col;
+					homerects[c][r].ship = true;
+					homerects[c][r].rect.setFillColor(sf::Color::Blue);
 				}
-				size_t x,y;
-				sf::Packet packet;
-				if (player == 1) {
-					while (client.receive(packet)) {
-						packet >> x >> y;
-						awayrects[x][y].ship = true;
-						cout << "Received packet.";
-					}
-				}
-				else {
-					while (socket.receive(packet)) {
-						packet >> x >> y;
-						awayrects[x][y].ship = true;
-						cout << "Received packet.";
-					}
-				}
-				strategyphase = false;
-				turnphase = true;
-				cout << "Strategy Phase Ended\n";
-				cout << "Turn Phase Begins.\n";
-			}
-		}
-		else if (turnphase) {
-			if (player == 1) {
-				if (whosturn == 1) {
-					while (window.pollEvent(event)) {
-						if (event.type == sf::Event::MouseButtonPressed)
-						{
-							if (event.mouseButton.button == sf::Mouse::Left)
+				placed++;
+				if (placed == 6 && !shipsSent)
+				{
+					// send all ship coordinates in ONE typed packet (never the raw cell struct)
+					sf::Packet out;
+					sf::Uint8 type = 1;
+					out.append(type);
+					for (size_t i = 0; i < 10; i++) {
+						for (size_t j = 0; j < 10; j++) {
+							if (homerects[i][j].ship)
 							{
-								if (awayrects[mousex % 10][mousey % 10].found == false && awayrects[mousex % 10][mousey % 10].ship == true) {
-									awayrects[mousex % 10][mousey % 10].rect.setFillColor(sf::Color::Red);
-									whosturn = 2;
-								}
-								else if (awayrects[mousex % 10][mousey % 10].found == false && awayrects[mousex % 10][mousey % 10].ship == false) {
-									awayrects[mousex % 10][mousey % 10].rect.setFillColor(sf::Color::Yellow);
-									whosturn = 2;
-								}
+								int x = (int)i, y = (int)j;
+								out.append(x);
+								out.append(y);
 							}
 						}
 					}
-				}
-			}
-			else if (player == 2) {
-				if (whosturn == 2) {
-					while (window.pollEvent(event)) {
-						switch (event.type) {
-						case sf::Event::MouseButtonPressed:
-							if (event.mouseButton.button == sf::Mouse::Left)
-							{
-								if (mousey <= 400) {
-									if (awayrects[mousex % 10][mousey % 10].found == false && awayrects[mousex % 10][mousey % 10].ship == true) {
-										awayrects[mousex % 10][mousey % 10].rect.setFillColor(sf::Color::Red);
-										whosturn = 2;
-									}
-									else if (awayrects[mousex % 10][mousey % 10].found == false && awayrects[mousex % 10][mousey % 10].ship == false) {
-										awayrects[mousex % 10][mousey % 10].rect.setFillColor(sf::Color::Yellow);
-										whosturn = 2;
-									}
-								}
-							}
-							break;
-						}
-					}
+					if (netsock.send(out) != sf::Socket::Done)
+						cout << "Send error.\n";
+					else
+						cout << "Sent ship positions.\n";
+					shipsSent = true;
 				}
 			}
 		}
+		else if (turnphase && !gameOver)
+		{
+			// attack only on my turn, only inside the away grid, only on un-attacked cells
+			if (whosturn == player && leftClicked && col >= 0 && col < 10 && awayRow >= 0 && awayRow < 10 && !awayrects[col][awayRow].found)
+			{
+				awayrects[col][awayRow].found = true;
+				if (awayrects[col][awayRow].ship)
+				{
+					awayrects[col][awayRow].rect.setFillColor(sf::Color::Red);
+					myHits++;
+				}
+				else
+					awayrects[col][awayRow].rect.setFillColor(sf::Color::Yellow);
+				whosturn = (player == 1) ? 2 : 1;
+
+				// tell the opponent about this attack
+				sf::Packet out;
+				sf::Uint8 type = 2;
+				out.append(type);
+				int x = col, y = awayRow;
+				out.append(x);
+				out.append(y);
+				if (netsock.send(out) != sf::Socket::Done)
+					cout << "Send error.\n";
+			}
+			if (myHits == totalShipCells)
+			{
+				cout << "You win!\n";
+				gameOver = true;
+			}
+			else if (hitsOnMe == totalShipCells)
+			{
+				cout << "You lose.\n";
+				gameOver = true;
+			}
+		}
+
+		for (size_t i = 0; i < 10; i++) {
+			for (size_t j = 0; j < 10; j++) {
+				if (homerects[i][j].ship)
+					homerects[i][j].rect.setFillColor(sf::Color::Blue);
+				window.draw(homerects[i][j].rect);
+				window.draw(awayrects[i][j].rect);
+			}
+		}
+		window.draw(line);
 		window.display();
 	}
 	return 0;
