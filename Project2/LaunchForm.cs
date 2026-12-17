@@ -52,7 +52,7 @@ namespace BattleshipCS
                 Bounds = new Rectangle(0, 86, 440, 24)
             };
 
-            Button localButton = MakeButton("Local multiplayer\n2 players, one computer (pass & play)", 132);
+            Button localButton = MakeButton("Local multiplayer\n2 players, one computer (pass && play)", 132);
             localButton.Click += (s, e) => StartLocal();
 
             Button hostButton = MakeButton("Host a game over the network", 216);
