@@ -7,6 +7,20 @@ A two-player Battleship game. This repo holds two versions:
 | `Project1` | the original C++ version (SFML). Multiplayer was never finished. |
 | `Project2` | the C# port (`BattleshipCS`, WinForms, .NET 10) — **the playable one** |
 
+## Screenshots
+
+<p align="center">
+  <a href="docs/screenshots/launch-menu.png"><img src="docs/screenshots/launch-menu.png" width="210" alt="Launch menu: local multiplayer, host, or join"></a>
+  <a href="docs/screenshots/pass-and-play.png"><img src="docs/screenshots/pass-and-play.png" width="210" alt="Pass-and-play handoff screen"></a>
+  <a href="docs/screenshots/ship-placement.png"><img src="docs/screenshots/ship-placement.png" width="210" alt="Placing ships with the ghost-ship preview"></a>
+</p>
+<p align="center">
+  <a href="docs/screenshots/battle.png"><img src="docs/screenshots/battle.png" width="210" alt="Battle in progress: hits, misses, and score chips"></a>
+  <a href="docs/screenshots/victory.png"><img src="docs/screenshots/victory.png" width="210" alt="Victory screen with the enemy fleet revealed"></a>
+</p>
+
+<p align="center"><sub>Launch menu &nbsp;·&nbsp; Pass &amp; play handoff &nbsp;·&nbsp; Ship placement &nbsp;·&nbsp; Battle &nbsp;·&nbsp; Victory</sub></p>
+
 ## Launching the game (Project2)
 
 **Easiest:** double-click **`play.cmd`** in this folder. It builds the game and opens
